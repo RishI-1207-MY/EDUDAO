@@ -1,20 +1,134 @@
+"use client";
+
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { proposals } from "@/lib/data";
+import { proposals as mockProposals } from "@/lib/data";
 import { cn } from "@/lib/utils";
-import { PlusCircle, Vote, CheckCircle, Clock } from "lucide-react";
+import { PlusCircle, Vote, CheckCircle, Clock, RefreshCw } from "lucide-react";
+import { useCallback, useMemo, useState, useEffect } from "react";
+import { 
+  connectWallet, 
+  getActiveAddress, 
+  getGovernanceAppId, 
+  createProposal as scCreateProposal, 
+  vote as scVote,
+  getAllProposals,
+  Proposal,
+  isAppDeployed
+} from "@/lib/algorand";
+import { useToast } from "@/hooks/use-toast";
 
 const statusStyles: { [key: string]: string } = {
-  Active: "bg-green-100 text-green-800 dark:bg-green-900/50 dark:text-green-300 border-green-200 dark:border-green-700",
-  Closed: "bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-300 border-red-200 dark:border-red-700",
-  Pending: "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/50 dark:text-yellow-300 border-yellow-200 dark:border-yellow-700",
+  active: "bg-green-100 text-green-800 dark:bg-green-900/50 dark:text-green-300 border-green-200 dark:border-green-700",
+  closed: "bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-300 border-red-200 dark:border-red-700",
+  pending: "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/50 dark:text-yellow-300 border-yellow-200 dark:border-yellow-700",
 };
 
 export default function GovernancePage() {
-  const activeProposals = proposals.filter(p => p.status === 'Active').length;
+  const { toast } = useToast();
+  const [address, setAddress] = useState<string | null>(getActiveAddress());
+  const [showForm, setShowForm] = useState(false);
+  const [title, setTitle] = useState("");
+  const [desc, setDesc] = useState("");
+  const [duration, setDuration] = useState(3600);
+  const [busy, setBusy] = useState(false);
+  const [proposals, setProposals] = useState<Proposal[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [appDeployed, setAppDeployed] = useState(false);
+
+  const activeProposals = proposals.filter(p => p.status === 'active').length;
   const totalVotes = proposals.reduce((acc, p) => acc + p.votes.for + p.votes.against + p.votes.abstain, 0);
+
+  const loadProposals = useCallback(async () => {
+    try {
+      setLoading(true);
+      const appId = getGovernanceAppId();
+      const isDeployed = await isAppDeployed(appId);
+      setAppDeployed(isDeployed);
+      
+      if (isDeployed) {
+        const fetchedProposals = await getAllProposals(appId);
+        setProposals(fetchedProposals);
+      } else {
+        // Fallback to mock data if app not deployed
+        setProposals(mockProposals.map(p => ({
+          id: parseInt(p.id.replace('prop', '')),
+          title: p.title,
+          description: p.title, // Using title as description for mock data
+          duration: 3600,
+          endTime: Date.now() / 1000 + 3600,
+          votes: p.votes,
+          status: p.status.toLowerCase() as 'active' | 'closed' | 'pending'
+        })));
+      }
+    } catch (error) {
+      console.error("Failed to load proposals:", error);
+      // Fallback to mock data on error
+      setProposals(mockProposals.map(p => ({
+        id: parseInt(p.id.replace('prop', '')),
+        title: p.title,
+        description: p.title,
+        duration: 3600,
+        endTime: Date.now() / 1000 + 3600,
+        votes: p.votes,
+        status: p.status.toLowerCase() as 'active' | 'closed' | 'pending'
+      })));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const connect = useCallback(async () => {
+    try {
+      const accounts = await connectWallet();
+      setAddress(accounts?.[0] ?? null);
+      if (accounts?.[0]) {
+        toast({ title: "Wallet connected", description: accounts[0] });
+      }
+    } catch (e: any) {
+      toast({ title: "Failed to connect wallet", description: e?.message ?? String(e), variant: "destructive" });
+    }
+  }, [toast]);
+
+  // Load proposals on component mount
+  useEffect(() => {
+    loadProposals();
+  }, [loadProposals]);
+
+  const createProposal = useCallback(async () => {
+    try {
+      setBusy(true);
+      const appId = getGovernanceAppId();
+      const txId = await scCreateProposal(appId, title, desc, Number(duration));
+      toast({ title: "Proposal submitted", description: `Tx: ${txId}` });
+      setShowForm(false);
+      setTitle("");
+      setDesc("");
+      // Reload proposals after creating a new one
+      await loadProposals();
+    } catch (e: any) {
+      toast({ title: "Create proposal failed", description: e?.message ?? String(e), variant: "destructive" });
+    } finally {
+      setBusy(false);
+    }
+  }, [title, desc, duration, toast, loadProposals]);
+
+  const castVote = useCallback(async (proposalId: number, value: number) => {
+    try {
+      setBusy(true);
+      const appId = getGovernanceAppId();
+      const txId = await scVote(appId, proposalId, value);
+      toast({ title: "Vote submitted", description: `Tx: ${txId}` });
+      // Reload proposals after voting
+      await loadProposals();
+    } catch (e: any) {
+      toast({ title: "Vote failed", description: e?.message ?? String(e), variant: "destructive" });
+    } finally {
+      setBusy(false);
+    }
+  }, [toast, loadProposals]);
 
   return (
     <div className="flex flex-col gap-8">
@@ -23,10 +137,76 @@ export default function GovernancePage() {
           <h1 className="text-3xl font-bold font-headline tracking-tight">Governance</h1>
           <p className="text-muted-foreground">Manage proposals and voting for your DAO.</p>
         </div>
-        <Button className="bg-accent hover:bg-accent/90 text-accent-foreground">
-          <PlusCircle className="mr-2 h-4 w-4" /> New Proposal
-        </Button>
+        <div className="flex items-center gap-2">
+          {address ? (
+            <Badge variant="outline" className="max-w-[240px] truncate">{address}</Badge>
+          ) : (
+            <Button onClick={connect} disabled={busy}>
+              Connect Wallet
+            </Button>
+          )}
+          <Button 
+            variant="outline" 
+            onClick={loadProposals} 
+            disabled={loading}
+            className="flex items-center gap-2"
+          >
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
+          </Button>
+          <Button 
+            className="bg-accent hover:bg-accent/90 text-accent-foreground" 
+            onClick={() => setShowForm(v => !v)} 
+            disabled={!address || !appDeployed}
+          >
+            <PlusCircle className="mr-2 h-4 w-4" /> New Proposal
+          </Button>
+        </div>
       </div>
+
+      {!appDeployed && (
+        <Card className="border-yellow-200 bg-yellow-50 dark:border-yellow-800 dark:bg-yellow-900/20">
+          <CardContent className="pt-6">
+            <div className="flex items-center gap-2 text-yellow-800 dark:text-yellow-200">
+              <Clock className="h-4 w-4" />
+              <span className="font-medium">Smart Contract Not Deployed</span>
+            </div>
+            <p className="text-sm text-yellow-700 dark:text-yellow-300 mt-1">
+              The governance smart contract is not deployed yet. Using mock data for demonstration.
+            </p>
+          </CardContent>
+        </Card>
+      )}
+
+      {showForm && (
+        <Card>
+          <CardHeader>
+            <CardTitle>New Proposal</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="grid gap-3 md:grid-cols-2">
+              <div className="col-span-2 grid gap-2">
+                <label className="text-sm font-medium">Title</label>
+                <input className="border rounded px-3 py-2 bg-background" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Proposal title" />
+              </div>
+              <div className="col-span-2 grid gap-2">
+                <label className="text-sm font-medium">Description</label>
+                <textarea className="border rounded px-3 py-2 min-h-[100px] bg-background" value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="What are we voting on?" />
+              </div>
+              <div className="grid gap-2">
+                <label className="text-sm font-medium">Duration (seconds)</label>
+                <input type="number" className="border rounded px-3 py-2 bg-background" value={duration} onChange={(e) => setDuration(Number(e.target.value))} />
+              </div>
+            </div>
+            <div className="mt-4 flex gap-2">
+              <Button onClick={createProposal} disabled={busy || !title || !desc || !appDeployed}>
+                {appDeployed ? 'Submit' : 'Smart Contract Required'}
+              </Button>
+              <Button variant="outline" onClick={() => setShowForm(false)} disabled={busy}>Cancel</Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       <div className="grid gap-4 md:grid-cols-3">
         <Card>
@@ -55,7 +235,7 @@ export default function GovernancePage() {
             <CheckCircle className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{proposals.filter(p => p.status === 'Closed' && p.votes.for > p.votes.against).length}</div>
+            <div className="text-2xl font-bold">{proposals.filter(p => p.status === 'closed' && p.votes.for > p.votes.against).length}</div>
             <p className="text-xs text-muted-foreground">All-time passed proposals</p>
           </CardContent>
         </Card>
@@ -77,17 +257,69 @@ export default function GovernancePage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {proposals.map((proposal) => (
-                <TableRow key={proposal.id}>
-                  <TableCell className="font-medium">{proposal.title}</TableCell>
-                  <TableCell>
-                    <Badge variant="outline" className={cn(statusStyles[proposal.status])}>{proposal.status}</Badge>
+              {loading ? (
+                <TableRow>
+                  <TableCell colSpan={5} className="text-center py-8">
+                    <div className="flex items-center justify-center gap-2">
+                      <RefreshCw className="h-4 w-4 animate-spin" />
+                      Loading proposals...
+                    </div>
                   </TableCell>
-                  <TableCell>{proposal.type}</TableCell>
-                  <TableCell>{proposal.endDate}</TableCell>
-                  <TableCell className="text-right">{proposal.votes.for + proposal.votes.against + proposal.votes.abstain}</TableCell>
                 </TableRow>
-              ))}
+              ) : proposals.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={5} className="text-center py-8 text-muted-foreground">
+                    No proposals found
+                  </TableCell>
+                </TableRow>
+              ) : (
+                proposals.map((proposal) => (
+                  <TableRow key={proposal.id}>
+                    <TableCell className="font-medium">
+                      <div className="flex flex-col">
+                        <span>{proposal.title}</span>
+                        <p className="text-sm text-muted-foreground mt-1">{proposal.description}</p>
+                        <div className="mt-2 flex gap-2">
+                          <Button 
+                            size="sm" 
+                            variant="outline" 
+                            disabled={!address || busy || !appDeployed || proposal.status !== 'active'} 
+                            onClick={() => castVote(proposal.id, 1)}
+                          >
+                            For
+                          </Button>
+                          <Button 
+                            size="sm" 
+                            variant="outline" 
+                            disabled={!address || busy || !appDeployed || proposal.status !== 'active'} 
+                            onClick={() => castVote(proposal.id, 0)}
+                          >
+                            Against
+                          </Button>
+                          <Button 
+                            size="sm" 
+                            variant="outline" 
+                            disabled={!address || busy || !appDeployed || proposal.status !== 'active'} 
+                            onClick={() => castVote(proposal.id, 2)}
+                          >
+                            Abstain
+                          </Button>
+                        </div>
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant="outline" className={cn(statusStyles[proposal.status])}>
+                        {proposal.status.charAt(0).toUpperCase() + proposal.status.slice(1)}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>Governance</TableCell>
+                    <TableCell>
+                      {new Date(proposal.endTime * 1000).toLocaleDateString()}
+                    </TableCell>
+                    <TableCell className="text-right">{proposal.votes.for + proposal.votes.against + proposal.votes.abstain}</TableCell>
+                  </TableRow>
+                ))
+              )}
             </TableBody>
           </Table>
         </CardContent>
