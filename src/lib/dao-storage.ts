@@ -66,7 +66,10 @@ class DAOStorage {
   private currentDAO: DAO | null = null;
 
   private constructor() {
-    this.loadCurrentDAO();
+    // Only load from localStorage if we're in the browser
+    if (typeof window !== 'undefined') {
+      this.loadCurrentDAO();
+    }
   }
 
   public static getInstance(): DAOStorage {
@@ -74,6 +77,10 @@ class DAOStorage {
       DAOStorage.instance = new DAOStorage();
     }
     return DAOStorage.instance;
+  }
+
+  private isBrowser(): boolean {
+    return typeof window !== 'undefined' && typeof localStorage !== 'undefined';
   }
 
   // DAO Management
@@ -84,18 +91,21 @@ class DAOStorage {
       createdAt: Date.now(),
     };
 
-    // Store in localStorage
-    const daos = this.getAllDAOs();
-    daos.push(newDAO);
-    localStorage.setItem('edudao_daos', JSON.stringify(daos));
+    // Store in localStorage (only in browser)
+    if (this.isBrowser()) {
+      const daos = this.getAllDAOs();
+      daos.push(newDAO);
+      localStorage.setItem('edudao_daos', JSON.stringify(daos));
 
-    // Set as current DAO
-    this.setCurrentDAO(newDAO);
+      // Set as current DAO
+      this.setCurrentDAO(newDAO);
+    }
 
     return newDAO;
   }
 
   public getAllDAOs(): DAO[] {
+    if (!this.isBrowser()) return [];
     const stored = localStorage.getItem('edudao_daos');
     return stored ? JSON.parse(stored) : [];
   }
@@ -106,6 +116,7 @@ class DAOStorage {
   }
 
   public updateDAO(id: string, updates: Partial<DAO>): boolean {
+    if (!this.isBrowser()) return false;
     const daos = this.getAllDAOs();
     const index = daos.findIndex(dao => dao.id === id);
     
@@ -124,6 +135,7 @@ class DAOStorage {
 
   public setCurrentDAO(dao: DAO | null): void {
     this.currentDAO = dao;
+    if (!this.isBrowser()) return;
     if (dao) {
       localStorage.setItem('edudao_current_dao', JSON.stringify(dao));
     } else {
@@ -136,6 +148,7 @@ class DAOStorage {
   }
 
   private loadCurrentDAO(): void {
+    if (!this.isBrowser()) return;
     const stored = localStorage.getItem('edudao_current_dao');
     if (stored) {
       this.currentDAO = JSON.parse(stored);
@@ -151,19 +164,23 @@ class DAOStorage {
       votes: { for: 0, against: 0, abstain: 0 },
     };
 
-    const proposals = this.getProposals(proposal.daoId);
-    proposals.push(newProposal);
-    this.saveProposals(proposal.daoId, proposals);
+    if (this.isBrowser()) {
+      const proposals = this.getProposals(proposal.daoId);
+      proposals.push(newProposal);
+      this.saveProposals(proposal.daoId, proposals);
+    }
 
     return newProposal;
   }
 
   public getProposals(daoId: string): Proposal[] {
+    if (!this.isBrowser()) return [];
     const stored = localStorage.getItem(`edudao_proposals_${daoId}`);
     return stored ? JSON.parse(stored) : [];
   }
 
   public updateProposal(daoId: string, proposalId: string, updates: Partial<Proposal>): boolean {
+    if (!this.isBrowser()) return false;
     const proposals = this.getProposals(daoId);
     const index = proposals.findIndex(p => p.id === proposalId);
     
@@ -175,6 +192,7 @@ class DAOStorage {
   }
 
   public voteOnProposal(daoId: string, proposalId: string, voteType: 'for' | 'against' | 'abstain', voterAddress: string): boolean {
+    if (!this.isBrowser()) return false;
     const proposals = this.getProposals(daoId);
     const proposal = proposals.find(p => p.id === proposalId);
     
@@ -200,6 +218,7 @@ class DAOStorage {
   }
 
   private saveProposals(daoId: string, proposals: Proposal[]): void {
+    if (!this.isBrowser()) return;
     localStorage.setItem(`edudao_proposals_${daoId}`, JSON.stringify(proposals));
   }
 
@@ -211,19 +230,23 @@ class DAOStorage {
       joinedAt: Date.now(),
     };
 
-    const members = this.getMembers(member.daoId);
-    members.push(newMember);
-    this.saveMembers(member.daoId, members);
+    if (this.isBrowser()) {
+      const members = this.getMembers(member.daoId);
+      members.push(newMember);
+      this.saveMembers(member.daoId, members);
+    }
 
     return newMember;
   }
 
   public getMembers(daoId: string): Member[] {
+    if (!this.isBrowser()) return [];
     const stored = localStorage.getItem(`edudao_members_${daoId}`);
     return stored ? JSON.parse(stored) : [];
   }
 
   public updateMember(daoId: string, memberId: string, updates: Partial<Member>): boolean {
+    if (!this.isBrowser()) return false;
     const members = this.getMembers(daoId);
     const index = members.findIndex(m => m.id === memberId);
     
@@ -235,6 +258,7 @@ class DAOStorage {
   }
 
   public awardReputation(daoId: string, memberId: string, points: number): boolean {
+    if (!this.isBrowser()) return false;
     const members = this.getMembers(daoId);
     const member = members.find(m => m.id === memberId);
     
@@ -246,6 +270,7 @@ class DAOStorage {
   }
 
   private saveMembers(daoId: string, members: Member[]): void {
+    if (!this.isBrowser()) return;
     localStorage.setItem(`edudao_members_${daoId}`, JSON.stringify(members));
   }
 
@@ -257,19 +282,23 @@ class DAOStorage {
       approvers: [],
     };
 
-    const transactions = this.getTreasuryTransactions(transaction.daoId);
-    transactions.push(newTransaction);
-    this.saveTreasuryTransactions(transaction.daoId, transactions);
+    if (this.isBrowser()) {
+      const transactions = this.getTreasuryTransactions(transaction.daoId);
+      transactions.push(newTransaction);
+      this.saveTreasuryTransactions(transaction.daoId, transactions);
+    }
 
     return newTransaction;
   }
 
   public getTreasuryTransactions(daoId: string): TreasuryTransaction[] {
+    if (!this.isBrowser()) return [];
     const stored = localStorage.getItem(`edudao_treasury_${daoId}`);
     return stored ? JSON.parse(stored) : [];
   }
 
   public approveTransaction(daoId: string, transactionId: string, approverAddress: string): boolean {
+    if (!this.isBrowser()) return false;
     const transactions = this.getTreasuryTransactions(daoId);
     const transaction = transactions.find(t => t.id === transactionId);
     
@@ -292,6 +321,7 @@ class DAOStorage {
   }
 
   private saveTreasuryTransactions(daoId: string, transactions: TreasuryTransaction[]): void {
+    if (!this.isBrowser()) return;
     localStorage.setItem(`edudao_treasury_${daoId}`, JSON.stringify(transactions));
   }
 
@@ -301,6 +331,7 @@ class DAOStorage {
   }
 
   public clearAllData(): void {
+    if (!this.isBrowser()) return;
     const keys = Object.keys(localStorage).filter(key => key.startsWith('edudao_'));
     keys.forEach(key => localStorage.removeItem(key));
     this.currentDAO = null;
@@ -316,4 +347,7 @@ class DAOStorage {
   }
 }
 
-export const daoStorage = DAOStorage.getInstance();
+// Only create instance in browser environment
+export const daoStorage = typeof window !== 'undefined' 
+  ? DAOStorage.getInstance() 
+  : null as any as DAOStorage;

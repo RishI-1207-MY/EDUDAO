@@ -37,49 +37,77 @@ export default function GovernancePage() {
   const [proposals, setProposals] = useState<Proposal[]>([]);
   const [loading, setLoading] = useState(false);
   const [appDeployed, setAppDeployed] = useState(false);
-  const [currentDAO, setCurrentDAO] = useState(daoStorage.getCurrentDAO());
+  const [currentDAO, setCurrentDAO] = useState(() => {
+    if (typeof window === 'undefined' || !daoStorage) return null;
+    return daoStorage.getCurrentDAO();
+  });
 
   const activeProposals = proposals.filter(p => p.status === 'active').length;
-  const totalVotes = proposals.reduce((acc, p) => acc + p.votes.for + p.votes.against + p.votes.abstain, 0);
+  const totalVotes = proposals.reduce((acc, p) => 
+    acc + (p.votes?.for || 0) + (p.votes?.against || 0) + (p.votes?.abstain || 0), 
+    0
+  );
 
   const loadProposals = useCallback(async () => {
     try {
       setLoading(true);
       
-      if (currentDAO) {
-        // Load proposals from stored DAO data
-        const storedProposals = daoStorage.getProposals(currentDAO.id);
-        setProposals(storedProposals);
+      // Always try to load from smart contract first if available
+      try {
+        const appId = getGovernanceAppId();
+        const isDeployed = await isAppDeployed(appId);
+        setAppDeployed(isDeployed);
         
-        // Also try to load from smart contract if available
-        try {
-          const appId = getGovernanceAppId();
-          const isDeployed = await isAppDeployed(appId);
-          setAppDeployed(isDeployed);
-          
-          if (isDeployed) {
-            const smartContractProposals = await getAllProposals(appId);
-            // Merge smart contract data with stored data
-            setProposals(prev => [...prev, ...smartContractProposals]);
+        if (isDeployed) {
+          const smartContractProposals = await getAllProposals(appId);
+          if (smartContractProposals.length > 0) {
+            // Convert smart contract proposals to the format expected by the UI
+            const formattedProposals = smartContractProposals.map((prop) => ({
+              id: prop.id,
+              daoId: currentDAO?.id || 'smart-contract',
+              title: prop.title,
+              description: prop.description,
+              status: prop.status,
+              type: 'Governance' as any,
+              endDate: new Date(prop.endTime * 1000).toISOString(),
+              votes: prop.votes,
+              creator: address || 'Unknown',
+              createdAt: (prop.endTime - prop.duration) * 1000,
+              endTime: prop.endTime,
+            }));
+            setProposals(formattedProposals);
+            return; // Exit early if we got smart contract data
           }
-        } catch (error) {
-          console.log("Smart contract not available, using stored data only");
         }
-      } else {
-        // No DAO selected, show mock data
-        setProposals(mockProposals.map((prop, index) => ({
-          id: `mock_${index + 1}`,
-          daoId: 'mock',
-          title: prop.title,
-          description: prop.description || '',
-          status: prop.status.toLowerCase() as 'active' | 'closed' | 'pending',
-          type: prop.type as any,
-          endDate: prop.endDate,
-          votes: prop.votes,
-          creator: address || 'Unknown',
-          createdAt: Date.now(),
-        })));
+      } catch (error) {
+        console.log("Smart contract not available:", error);
+        setAppDeployed(false);
       }
+      
+      // Fallback to stored DAO data or mock data
+      if (currentDAO) {
+        const storedProposals = (daoStorage && typeof window !== 'undefined') 
+          ? daoStorage.getProposals(currentDAO.id) 
+          : [];
+        if (storedProposals.length > 0) {
+          setProposals(storedProposals);
+          return;
+        }
+      }
+      
+      // Final fallback: show mock data
+      setProposals(mockProposals.map((prop, index) => ({
+        id: `mock_${index + 1}`,
+        daoId: 'mock',
+        title: prop.title,
+        description: prop.description || '',
+        status: prop.status.toLowerCase() as 'active' | 'closed' | 'pending',
+        type: prop.type as any,
+        endDate: prop.endDate,
+        votes: prop.votes,
+        creator: address || 'Unknown',
+        createdAt: Date.now(),
+      })));
     } catch (error) {
       console.error("Failed to load proposals:", error);
       setProposals([]);
@@ -98,8 +126,26 @@ export default function GovernancePage() {
     try {
       setBusy(true);
       
-      if (currentDAO) {
-        // Store proposal in DAO storage
+      // Always try smart contract first if deployed
+      if (appDeployed) {
+        const appId = getGovernanceAppId();
+        const txId = await scCreateProposal(appId, title, desc, Number(duration));
+        toast({ 
+          title: "Proposal submitted to blockchain", 
+          description: `Transaction ID: ${txId.slice(0, 8)}...` 
+        });
+        setShowForm(false);
+        setTitle("");
+        setDesc("");
+        setDuration(3600);
+        // Wait a bit for the transaction to be confirmed
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        await loadProposals();
+        return;
+      }
+      
+      // Fallback to local storage if smart contract not deployed
+      if (currentDAO && daoStorage && typeof window !== 'undefined') {
         const newProposal = daoStorage.createProposal({
           daoId: currentDAO.id,
           title,
@@ -114,25 +160,26 @@ export default function GovernancePage() {
         setShowForm(false);
         setTitle("");
         setDesc("");
-        
-        // Reload proposals
+        setDuration(3600);
         await loadProposals();
       } else {
-        // Try smart contract if no DAO selected
-        const appId = getGovernanceAppId();
-        const txId = await scCreateProposal(appId, title, desc, Number(duration));
-        toast({ title: "Proposal submitted", description: `Tx: ${txId}` });
-        setShowForm(false);
-        setTitle("");
-        setDesc("");
-        await loadProposals();
+        toast({ 
+          title: "Cannot create proposal", 
+          description: "Smart contract not deployed and no DAO selected", 
+          variant: "destructive" 
+        });
       }
     } catch (e: any) {
-      toast({ title: "Create proposal failed", description: e?.message ?? String(e), variant: "destructive" });
+      console.error("Create proposal error:", e);
+      toast({ 
+        title: "Create proposal failed", 
+        description: e?.message ?? String(e), 
+        variant: "destructive" 
+      });
     } finally {
       setBusy(false);
     }
-  }, [title, desc, duration, toast, loadProposals, currentDAO, address]);
+  }, [title, desc, duration, toast, loadProposals, currentDAO, address, appDeployed]);
 
   const castVote = useCallback(async (proposalId: number, value: number) => {
     try {
@@ -343,9 +390,16 @@ export default function GovernancePage() {
                     </TableCell>
                     <TableCell>Governance</TableCell>
                     <TableCell>
-                      {new Date(proposal.endTime * 1000).toLocaleDateString()}
+                      {proposal.endTime 
+                        ? new Date(proposal.endTime * 1000).toLocaleDateString()
+                        : proposal.endDate 
+                        ? new Date(proposal.endDate).toLocaleDateString()
+                        : 'N/A'
+                      }
                     </TableCell>
-                    <TableCell className="text-right">{proposal.votes.for + proposal.votes.against + proposal.votes.abstain}</TableCell>
+                    <TableCell className="text-right">
+                      {(proposal.votes?.for || 0) + (proposal.votes?.against || 0) + (proposal.votes?.abstain || 0)}
+                    </TableCell>
                   </TableRow>
                 ))
               )}

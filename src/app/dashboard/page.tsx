@@ -22,7 +22,12 @@ export default function DashboardPage() {
   }, []);
 
   const loadDAOs = () => {
-    const allDAOs = daoStorage.getAllDAOs();
+    // Only load in browser environment
+    if (typeof window === 'undefined') {
+      setLoading(false);
+      return;
+    }
+    const allDAOs = daoStorage?.getAllDAOs() || [];
     setDAOs(allDAOs);
     setLoading(false);
   };
@@ -38,11 +43,18 @@ export default function DashboardPage() {
 
   const handleDeleteDAO = (daoId: string) => {
     // In a real app, you'd want confirmation
-    const updatedDAOs = daos.filter(dao => dao.id !== daoId);
-    setDAOs(updatedDAOs);
+    // Remove DAO using daoStorage (which handles browser checks)
+    if (typeof window === 'undefined' || !daoStorage) return;
     
-    // Update localStorage
-    localStorage.setItem('edudao_daos', JSON.stringify(updatedDAOs));
+    const allDAOs = daoStorage.getAllDAOs();
+    const updatedDAOs = allDAOs.filter(dao => dao.id !== daoId);
+    
+    // Update all DAOs through localStorage (daoStorage doesn't have bulk update)
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('edudao_daos', JSON.stringify(updatedDAOs));
+    }
+    
+    setDAOs(updatedDAOs);
     
     toast({
       title: "DAO Deleted",
@@ -51,7 +63,9 @@ export default function DashboardPage() {
   };
 
   const setCurrentDAO = (dao: DAO) => {
-    daoStorage.setCurrentDAO(dao);
+    if (daoStorage && typeof window !== 'undefined') {
+      daoStorage.setCurrentDAO(dao);
+    }
     toast({
       title: "DAO Selected",
       description: `Now viewing ${dao.name}`,

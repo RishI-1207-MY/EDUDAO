@@ -1,350 +1,107 @@
 #!/usr/bin/env tsx
+import path from "path";
+import * as dotenv from "dotenv";
+import * as fs from "fs";
+
+// Load environment BEFORE importing CONFIG
+const envPath = path.resolve(process.cwd(), ".env.local");
+
+// Check if .env.local exists
+if (!fs.existsSync(envPath)) {
+  console.error("❌ .env.local file not found!");
+  console.log(`   Expected location: ${envPath}`);
+  console.log("\n📝 Please create .env.local file:");
+  console.log("   1. Copy .env.local.example: cp .env.local.example .env.local");
+  console.log("   2. Add your CREATOR_MNEMONIC to the file");
+  console.log("   3. Run this script again");
+  process.exit(1);
+}
+
+// Load environment variables
+const result = dotenv.config({ path: envPath });
+
+if (result.error) {
+  console.error("❌ Error loading .env.local:", result.error);
+  process.exit(1);
+}
+
+// Get and clean CREATOR_MNEMONIC
+let creatorMnemonic = process.env.CREATOR_MNEMONIC;
+
+// Remove surrounding quotes if present
+if (creatorMnemonic) {
+  creatorMnemonic = creatorMnemonic.trim();
+  if ((creatorMnemonic.startsWith('"') && creatorMnemonic.endsWith('"')) || 
+      (creatorMnemonic.startsWith("'") && creatorMnemonic.endsWith("'"))) {
+    creatorMnemonic = creatorMnemonic.slice(1, -1).trim();
+    console.log("⚠️  Removed quotes from CREATOR_MNEMONIC");
+  }
+}
+
+// Verify CREATOR_MNEMONIC is loaded
+if (!creatorMnemonic || creatorMnemonic === "" || creatorMnemonic === "your_25_word_mnemonic_phrase_here") {
+  console.error("❌ CREATOR_MNEMONIC is not set or is still the placeholder value!");
+  console.log("\n📝 Please set your CREATOR_MNEMONIC in .env.local:");
+  console.log("   1. Open .env.local file");
+  console.log("   2. Replace 'your_25_word_mnemonic_phrase_here' with your actual 25-word mnemonic");
+  console.log("   3. Make sure there are NO quotes around the mnemonic");
+  console.log("   4. Run this script again");
+  console.log("\n   Or run the fix script: npx tsx scripts/fix-env.ts");
+  console.log(`\n   Current value: ${process.env.CREATOR_MNEMONIC ? 'SET (but might be placeholder or have quotes)' : 'NOT SET'}`);
+  process.exit(1);
+}
+
+// Update process.env with cleaned value
+process.env.CREATOR_MNEMONIC = creatorMnemonic;
 
 import algosdk from "algosdk";
 import { CONFIG } from "../src/lib/config";
-
-// TEAL Code for all smart contracts
-const GOVERNANCE_APPROVAL = `#pragma version 8
-txn ApplicationID
-int 0
-==
-bnz main_lbl
-int 1
-return
-main_lbl:
-txn OnCompletion
-int NoOp
-==
-bnz noop_lbl
-txn OnCompletion
-int OptIn
-==
-bnz optin_lbl
-int 0
-return
-optin_lbl:
-int 1
-return
-noop_lbl:
-txna ApplicationArgs 0
-byte "create_proposal"
-==
-bnz create_proposal_lbl
-txna ApplicationArgs 0
-byte "vote"
-==
-bnz vote_lbl
-txna ApplicationArgs 0
-byte "close_proposal"
-==
-bnz close_proposal_lbl
-int 0
-return
-create_proposal_lbl:
-global GroupSize
-int 1
-==
-assert
-txn Sender
-global CreatorAddress
-==
-assert
-txna ApplicationArgs 1
-store 0
-txna ApplicationArgs 2
-store 1
-txna ApplicationArgs 3
-btoi
-store 2
-global Round
-load 2
-+
-store 3
-load 0
-load 1
-load 2
-load 3
-int 0
-int 0
-int 0
-box_put
-int 1
-return
-vote_lbl:
-global GroupSize
-int 1
-==
-assert
-txna ApplicationArgs 1
-btoi
-store 4
-txna ApplicationArgs 2
-btoi
-store 5
-load 4
-box_len
-int 0
-==
-bnz vote_error
-load 4
-box_get
-assert
-load 4
-box_del
-load 4
-load 5
-int 1
-int 0
-int 0
-box_put
-int 1
-return
-vote_error:
-int 0
-return
-close_proposal_lbl:
-global GroupSize
-int 1
-==
-assert
-txn Sender
-global CreatorAddress
-==
-assert
-txna ApplicationArgs 1
-btoi
-store 6
-load 6
-box_len
-int 0
-==
-bnz close_error
-load 6
-box_get
-assert
-load 6
-box_del
-int 1
-return
-close_error:
-int 0
-return`;
-
-const GOVERNANCE_CLEAR = "int 1\nreturn\n";
-
-const REPUTATION_APPROVAL = `#pragma version 8
-txn ApplicationID
-int 0
-==
-bnz main_lbl
-int 1
-return
-main_lbl:
-txn OnCompletion
-int NoOp
-==
-bnz noop_lbl
-txn OnCompletion
-int OptIn
-==
-bnz optin_lbl
-int 0
-return
-optin_lbl:
-int 1
-return
-noop_lbl:
-txna ApplicationArgs 0
-byte "award"
-==
-bnz award_lbl
-int 0
-return
-award_lbl:
-global GroupSize
-int 1
-==
-assert
-txn Sender
-global CreatorAddress
-==
-assert
-txna ApplicationArgs 1
-btoi
-store 0
-txna Accounts 1
-store 1
-load 1
-load 0
-app_local_put
-int 1
-return`;
-
-const REPUTATION_CLEAR = "int 1\nreturn\n";
-
-const TREASURY_APPROVAL = `#pragma version 8
-txn ApplicationID
-int 0
-==
-bnz main_lbl
-int 1
-return
-main_lbl:
-txn OnCompletion
-int NoOp
-==
-bnz noop_lbl
-txn OnCompletion
-int OptIn
-==
-bnz optin_lbl
-int 0
-return
-optin_lbl:
-int 1
-return
-noop_lbl:
-txna ApplicationArgs 0
-byte "propose_withdraw"
-==
-bnz propose_withdraw_lbl
-txna ApplicationArgs 0
-byte "approve_withdraw"
-==
-bnz approve_withdraw_lbl
-int 0
-return
-propose_withdraw_lbl:
-global GroupSize
-int 1
-==
-assert
-txna ApplicationArgs 1
-btoi
-store 0
-txna Accounts 1
-store 1
-global Round
-store 2
-load 0
-load 1
-load 2
-int 0
-box_put
-int 1
-return
-approve_withdraw_lbl:
-global GroupSize
-int 1
-==
-assert
-txna ApplicationArgs 1
-btoi
-store 3
-load 3
-box_len
-int 0
-==
-bnz approve_error
-load 3
-box_get
-assert
-load 3
-box_del
-int 1
-return
-approve_error:
-int 0
-return`;
-
-const TREASURY_CLEAR = "int 1\nreturn\n";
-
-const MARKETPLACE_APPROVAL = `#pragma version 8
-txn ApplicationID
-int 0
-==
-bnz main_lbl
-int 1
-return
-main_lbl:
-txn OnCompletion
-int NoOp
-==
-bnz noop_lbl
-txn OnCompletion
-int OptIn
-==
-bnz optin_lbl
-int 0
-return
-optin_lbl:
-int 1
-return
-noop_lbl:
-txna ApplicationArgs 0
-byte "list_item"
-==
-bnz list_item_lbl
-txna ApplicationArgs 0
-byte "buy_item"
-==
-bnz buy_item_lbl
-int 0
-return
-list_item_lbl:
-global GroupSize
-int 1
-==
-assert
-txna ApplicationArgs 1
-btoi
-store 0
-txna ApplicationArgs 2
-btoi
-store 1
-load 0
-load 1
-txn Sender
-box_put
-int 1
-return
-buy_item_lbl:
-global GroupSize
-int 1
-==
-assert
-txna ApplicationArgs 1
-btoi
-store 2
-load 2
-box_len
-int 0
-==
-bnz buy_error
-load 2
-box_get
-assert
-load 2
-box_del
-int 1
-return
-buy_error:
-int 0
-return`;
-
-const MARKETPLACE_CLEAR = "int 1\nreturn\n";
+import {
+  GOVERNANCE_APPROVAL,
+  GOVERNANCE_CLEAR,
+  REPUTATION_APPROVAL,
+  REPUTATION_CLEAR,
+  TREASURY_APPROVAL,
+  TREASURY_CLEAR,
+  MARKETPLACE_APPROVAL,
+  MARKETPLACE_CLEAR,
+} from "./teal-contracts";
 
 // Initialize Algorand client
 const client = new algosdk.Algodv2(CONFIG.ALGOD_TOKEN, CONFIG.ALGOD_URL, CONFIG.ALGOD_PORT);
 
-// Check if creator mnemonic is provided
-if (!CONFIG.CREATOR_MNEMONIC) {
-  console.error("❌ CREATOR_MNEMONIC environment variable is required");
-  console.log("Please set your creator mnemonic in your .env.local file");
+// Use the cleaned mnemonic (we already cleaned it from process.env above)
+// Fallback to CONFIG if somehow process.env doesn't have it
+let mnemonicToUse = creatorMnemonic;
+if (!mnemonicToUse && CONFIG.CREATOR_MNEMONIC) {
+  mnemonicToUse = CONFIG.CREATOR_MNEMONIC.replace(/^["']|["']$/g, '').trim();
+}
+
+// Validate mnemonic format (should be 25 words)
+const mnemonicWords = mnemonicToUse.split(/\s+/).filter(w => w.length > 0);
+if (mnemonicWords.length !== 25) {
+  console.error(`❌ Invalid mnemonic format! Expected 25 words, got ${mnemonicWords.length}`);
+  console.log("   Please check your CREATOR_MNEMONIC in .env.local");
+  console.log(`   Words found: ${mnemonicWords.length}`);
+  console.log("\n   Run the fix script: npx tsx scripts/fix-env.ts");
   process.exit(1);
 }
 
-const creator = algosdk.mnemonicToSecretKey(CONFIG.CREATOR_MNEMONIC);
+let creator;
+try {
+  creator = algosdk.mnemonicToSecretKey(mnemonicToUse);
+  console.log(`✅ Mnemonic loaded successfully`);
+  console.log(`📍 Creator address: ${creator.addr}`);
+} catch (error: any) {
+  console.error("❌ Invalid mnemonic phrase!");
+  console.error(`   Error: ${error.message}`);
+  console.log("\n📝 Please check your CREATOR_MNEMONIC in .env.local:");
+  console.log("   1. Make sure it's exactly 25 words");
+  console.log("   2. Make sure there are no extra quotes or characters");
+  console.log("   3. Make sure words are separated by single spaces");
+  console.log("\n   Run the fix script: npx tsx scripts/fix-env.ts");
+  process.exit(1);
+}
 
 async function compileSource(src: string): Promise<Uint8Array> {
   try {
@@ -485,13 +242,35 @@ async function deployAll(): Promise<Record<string, number>> {
   console.log("\n📋 Deployment Summary:");
   console.log("====================");
   Object.entries(deployed).forEach(([name, id]) => {
-    console.log(`${name.toUpperCase()}_APP_ID=${id}`);
+    console.log(`  ${name.charAt(0).toUpperCase() + name.slice(1)}: ${id}`);
   });
   
+  console.log("\n📝 Environment Variables:");
+  console.log("====================");
+  console.log(`NEXT_PUBLIC_GOVERNANCE_APP_ID=${deployed.governance}`);
+  console.log(`NEXT_PUBLIC_REPUTATION_APP_ID=${deployed.reputation}`);
+  console.log(`NEXT_PUBLIC_TREASURY_APP_ID=${deployed.treasury}`);
+  console.log(`NEXT_PUBLIC_MARKETPLACE_APP_ID=${deployed.marketplace}`);
+  
+  // Try to update .env.local automatically
+  try {
+    const { updateEnvFile } = require('./update-env');
+    updateEnvFile({
+      governance: deployed.governance,
+      reputation: deployed.reputation,
+      treasury: deployed.treasury,
+      marketplace: deployed.marketplace,
+    });
+    console.log("\n✅ Automatically updated .env.local file!");
+  } catch (error) {
+    console.log("\n⚠️  Could not automatically update .env.local");
+    console.log("   Please manually copy the App IDs above to your .env.local file");
+  }
+  
   console.log("\n📝 Next Steps:");
-  console.log("1. Copy the app IDs above to your .env.local file");
-  console.log("2. Set the environment variables in your frontend");
-  console.log("3. Restart your development server");
+  console.log("1. Verify App IDs are set in .env.local");
+  console.log("2. Restart your development server (npm run dev)");
+  console.log("3. Test the integration by connecting your wallet");
   
   return deployed;
 }
