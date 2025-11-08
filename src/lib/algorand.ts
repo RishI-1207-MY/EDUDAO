@@ -1,6 +1,7 @@
 import algosdk, { Algodv2 } from "algosdk";
 import { PeraWalletConnect } from "@perawallet/connect";
 import { CONFIG } from "./config";
+import { EduDAOContracts, createEduDAOContracts } from "./contracts";
 
 export type Network = "mainnet" | "testnet" | "betanet" | "local";
 
@@ -46,7 +47,14 @@ export interface ReputationData {
 const pera = typeof window !== "undefined" ? new PeraWalletConnect() : null;
 
 export function getAlgod(): Algodv2 {
-	return new algosdk.Algodv2(CONFIG.ALGOD_TOKEN, CONFIG.ALGOD_URL, CONFIG.ALGOD_PORT);
+  return new algosdk.Algodv2(CONFIG.ALGOD_TOKEN, CONFIG.ALGOD_URL, CONFIG.ALGOD_PORT);
+}
+
+export function getContracts(): EduDAOContracts {
+  const algod = getAlgod();
+  const sender = getActiveAddress();
+  if (!sender) throw new Error("No connected wallet");
+  return createEduDAOContracts(algod, sender);
 }
 
 export async function connectWallet(): Promise<string[]> {
@@ -61,14 +69,21 @@ export async function disconnectWallet(): Promise<void> {
 }
 
 export function getActiveAddress(): string | null {
-	try {
-		const stored = localStorage.getItem("peraWallet.ConnectedAccounts");
-		if (!stored) return null;
-		const arr = JSON.parse(stored) as string[];
-		return arr?.[0] ?? null;
-	} catch {
-		return null;
-	}
+  if (typeof window === "undefined") return null;
+  
+  try {
+    const stored = localStorage.getItem("peraWallet.ConnectedAccounts");
+    if (!stored) return null;
+    const accounts = JSON.parse(stored) as string[];
+    return accounts?.[0] ?? null;
+  } catch (error) {
+    console.error("Failed to get active address:", error);
+    return null;
+  }
+}
+
+export function isWalletConnected(): boolean {
+  return getActiveAddress() !== null;
 }
 
 function encodeArg(arg: AppCallArg): Uint8Array {

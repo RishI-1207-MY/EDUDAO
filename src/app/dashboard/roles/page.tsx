@@ -9,7 +9,8 @@ import { Award, Gem, Star, Shield } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useState, useCallback } from "react";
 import { useToast } from "@/hooks/use-toast";
-import { connectWallet, getActiveAddress, getReputationAppId, awardReputation } from "@/lib/algorand";
+import { getReputationAppId, awardReputation } from "@/lib/algorand";
+import { useWallet } from "@/contexts/WalletContext";
 
 const badgeIcons: { [key: string]: React.ReactNode } = {
   "genesis-member": <Star className="h-4 w-4 text-yellow-500" />,
@@ -27,20 +28,10 @@ const badgeTooltips: { [key: string]: string } = {
 
 export default function RolesPage() {
   const { toast } = useToast();
-  const [address, setAddress] = useState<string | null>(getActiveAddress());
+  const { address, isConnected, connect, loading: walletLoading } = useWallet();
   const [target, setTarget] = useState("");
   const [points, setPoints] = useState(10);
   const [busy, setBusy] = useState(false);
-
-  const connect = useCallback(async () => {
-    try {
-      const accs = await connectWallet();
-      setAddress(accs?.[0] ?? null);
-      if (accs?.[0]) toast({ title: "Wallet connected", description: accs[0] });
-    } catch (e: any) {
-      toast({ title: "Failed to connect wallet", description: e?.message ?? String(e), variant: "destructive" });
-    }
-  }, [toast]);
 
   const award = useCallback(async () => {
     try {
@@ -66,7 +57,9 @@ export default function RolesPage() {
         {address ? (
           <span className="text-sm text-muted-foreground max-w-[240px] truncate">{address}</span>
         ) : (
-          <Button onClick={connect} disabled={busy}>Connect Wallet</Button>
+          <Button onClick={connect} disabled={walletLoading || busy}>
+            {walletLoading ? "Connecting..." : "Connect Wallet"}
+          </Button>
         )}
       </div>
 
@@ -86,7 +79,7 @@ export default function RolesPage() {
             </div>
           </div>
           <div className="mt-3">
-            <Button onClick={award} disabled={!address || !target || busy}>Award</Button>
+            <Button onClick={award} disabled={!isConnected || !target || busy}>Award</Button>
           </div>
         </CardContent>
       </Card>

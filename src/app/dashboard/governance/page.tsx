@@ -5,12 +5,11 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { proposals as mockProposals } from "@/lib/data";
+import { daoStorage, Proposal } from "@/lib/dao-storage";
 import { cn } from "@/lib/utils";
 import { PlusCircle, Vote, CheckCircle, Clock, RefreshCw } from "lucide-react";
 import { useCallback, useMemo, useState, useEffect } from "react";
 import { 
-  connectWallet, 
-  getActiveAddress, 
   getGovernanceAppId, 
   createProposal as scCreateProposal, 
   vote as scVote,
@@ -19,6 +18,7 @@ import {
   isAppDeployed
 } from "@/lib/algorand";
 import { useToast } from "@/hooks/use-toast";
+import { useWallet } from "@/contexts/WalletContext";
 
 const statusStyles: { [key: string]: string } = {
   active: "bg-green-100 text-green-800 dark:bg-green-900/50 dark:text-green-300 border-green-200 dark:border-green-700",
@@ -28,7 +28,7 @@ const statusStyles: { [key: string]: string } = {
 
 export default function GovernancePage() {
   const { toast } = useToast();
-  const [address, setAddress] = useState<string | null>(getActiveAddress());
+  const { address, isConnected, connect, loading: walletLoading } = useWallet();
   const [showForm, setShowForm] = useState(false);
   const [title, setTitle] = useState("");
   const [desc, setDesc] = useState("");
@@ -37,6 +37,7 @@ export default function GovernancePage() {
   const [proposals, setProposals] = useState<Proposal[]>([]);
   const [loading, setLoading] = useState(false);
   const [appDeployed, setAppDeployed] = useState(false);
+  const [currentDAO, setCurrentDAO] = useState(daoStorage.getCurrentDAO());
 
   const activeProposals = proposals.filter(p => p.status === 'active').length;
   const totalVotes = proposals.reduce((acc, p) => acc + p.votes.for + p.votes.against + p.votes.abstain, 0);
@@ -44,53 +45,49 @@ export default function GovernancePage() {
   const loadProposals = useCallback(async () => {
     try {
       setLoading(true);
-      const appId = getGovernanceAppId();
-      const isDeployed = await isAppDeployed(appId);
-      setAppDeployed(isDeployed);
       
-      if (isDeployed) {
-        const fetchedProposals = await getAllProposals(appId);
-        setProposals(fetchedProposals);
+      if (currentDAO) {
+        // Load proposals from stored DAO data
+        const storedProposals = daoStorage.getProposals(currentDAO.id);
+        setProposals(storedProposals);
+        
+        // Also try to load from smart contract if available
+        try {
+          const appId = getGovernanceAppId();
+          const isDeployed = await isAppDeployed(appId);
+          setAppDeployed(isDeployed);
+          
+          if (isDeployed) {
+            const smartContractProposals = await getAllProposals(appId);
+            // Merge smart contract data with stored data
+            setProposals(prev => [...prev, ...smartContractProposals]);
+          }
+        } catch (error) {
+          console.log("Smart contract not available, using stored data only");
+        }
       } else {
-        // Fallback to mock data if app not deployed
-        setProposals(mockProposals.map(p => ({
-          id: parseInt(p.id.replace('prop', '')),
-          title: p.title,
-          description: p.title, // Using title as description for mock data
-          duration: 3600,
-          endTime: Date.now() / 1000 + 3600,
-          votes: p.votes,
-          status: p.status.toLowerCase() as 'active' | 'closed' | 'pending'
+        // No DAO selected, show mock data
+        setProposals(mockProposals.map((prop, index) => ({
+          id: `mock_${index + 1}`,
+          daoId: 'mock',
+          title: prop.title,
+          description: prop.description || '',
+          status: prop.status.toLowerCase() as 'active' | 'closed' | 'pending',
+          type: prop.type as any,
+          endDate: prop.endDate,
+          votes: prop.votes,
+          creator: address || 'Unknown',
+          createdAt: Date.now(),
         })));
       }
     } catch (error) {
       console.error("Failed to load proposals:", error);
-      // Fallback to mock data on error
-      setProposals(mockProposals.map(p => ({
-        id: parseInt(p.id.replace('prop', '')),
-        title: p.title,
-        description: p.title,
-        duration: 3600,
-        endTime: Date.now() / 1000 + 3600,
-        votes: p.votes,
-        status: p.status.toLowerCase() as 'active' | 'closed' | 'pending'
-      })));
+      setProposals([]);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [currentDAO, address]);
 
-  const connect = useCallback(async () => {
-    try {
-      const accounts = await connectWallet();
-      setAddress(accounts?.[0] ?? null);
-      if (accounts?.[0]) {
-        toast({ title: "Wallet connected", description: accounts[0] });
-      }
-    } catch (e: any) {
-      toast({ title: "Failed to connect wallet", description: e?.message ?? String(e), variant: "destructive" });
-    }
-  }, [toast]);
 
   // Load proposals on component mount
   useEffect(() => {
@@ -100,20 +97,42 @@ export default function GovernancePage() {
   const createProposal = useCallback(async () => {
     try {
       setBusy(true);
-      const appId = getGovernanceAppId();
-      const txId = await scCreateProposal(appId, title, desc, Number(duration));
-      toast({ title: "Proposal submitted", description: `Tx: ${txId}` });
-      setShowForm(false);
-      setTitle("");
-      setDesc("");
-      // Reload proposals after creating a new one
-      await loadProposals();
+      
+      if (currentDAO) {
+        // Store proposal in DAO storage
+        const newProposal = daoStorage.createProposal({
+          daoId: currentDAO.id,
+          title,
+          description: desc,
+          status: 'Active',
+          type: 'Community',
+          endDate: new Date(Date.now() + Number(duration) * 1000).toISOString(),
+          creator: address || 'Unknown',
+        });
+        
+        toast({ title: "Proposal created", description: `"${title}" has been added to ${currentDAO.name}` });
+        setShowForm(false);
+        setTitle("");
+        setDesc("");
+        
+        // Reload proposals
+        await loadProposals();
+      } else {
+        // Try smart contract if no DAO selected
+        const appId = getGovernanceAppId();
+        const txId = await scCreateProposal(appId, title, desc, Number(duration));
+        toast({ title: "Proposal submitted", description: `Tx: ${txId}` });
+        setShowForm(false);
+        setTitle("");
+        setDesc("");
+        await loadProposals();
+      }
     } catch (e: any) {
       toast({ title: "Create proposal failed", description: e?.message ?? String(e), variant: "destructive" });
     } finally {
       setBusy(false);
     }
-  }, [title, desc, duration, toast, loadProposals]);
+  }, [title, desc, duration, toast, loadProposals, currentDAO, address]);
 
   const castVote = useCallback(async (proposalId: number, value: number) => {
     try {
@@ -135,14 +154,24 @@ export default function GovernancePage() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-3xl font-bold font-headline tracking-tight">Governance</h1>
-          <p className="text-muted-foreground">Manage proposals and voting for your DAO.</p>
+          <p className="text-muted-foreground">
+            {currentDAO 
+              ? `Manage proposals and voting for ${currentDAO.name}.`
+              : "Select a DAO to manage proposals and voting."
+            }
+          </p>
+          {currentDAO && (
+            <div className="mt-2 text-sm text-blue-600 dark:text-blue-400">
+              Current DAO: {currentDAO.name} ({currentDAO.type})
+            </div>
+          )}
         </div>
         <div className="flex items-center gap-2">
           {address ? (
             <Badge variant="outline" className="max-w-[240px] truncate">{address}</Badge>
           ) : (
-            <Button onClick={connect} disabled={busy}>
-              Connect Wallet
+            <Button onClick={connect} disabled={walletLoading || busy}>
+              {walletLoading ? "Connecting..." : "Connect Wallet"}
             </Button>
           )}
           <Button 
@@ -157,7 +186,7 @@ export default function GovernancePage() {
           <Button 
             className="bg-accent hover:bg-accent/90 text-accent-foreground" 
             onClick={() => setShowForm(v => !v)} 
-            disabled={!address || !appDeployed}
+            disabled={!isConnected || !appDeployed}
           >
             <PlusCircle className="mr-2 h-4 w-4" /> New Proposal
           </Button>
@@ -283,7 +312,7 @@ export default function GovernancePage() {
                           <Button 
                             size="sm" 
                             variant="outline" 
-                            disabled={!address || busy || !appDeployed || proposal.status !== 'active'} 
+                            disabled={!isConnected || busy || !appDeployed || proposal.status !== 'active'} 
                             onClick={() => castVote(proposal.id, 1)}
                           >
                             For
@@ -291,7 +320,7 @@ export default function GovernancePage() {
                           <Button 
                             size="sm" 
                             variant="outline" 
-                            disabled={!address || busy || !appDeployed || proposal.status !== 'active'} 
+                            disabled={!isConnected || busy || !appDeployed || proposal.status !== 'active'} 
                             onClick={() => castVote(proposal.id, 0)}
                           >
                             Against
@@ -299,7 +328,7 @@ export default function GovernancePage() {
                           <Button 
                             size="sm" 
                             variant="outline" 
-                            disabled={!address || busy || !appDeployed || proposal.status !== 'active'} 
+                            disabled={!isConnected || busy || !appDeployed || proposal.status !== 'active'} 
                             onClick={() => castVote(proposal.id, 2)}
                           >
                             Abstain

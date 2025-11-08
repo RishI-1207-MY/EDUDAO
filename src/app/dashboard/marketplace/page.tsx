@@ -8,8 +8,6 @@ import Image from "next/image";
 import { useCallback, useState, useEffect } from "react";
 import { useToast } from "@/hooks/use-toast";
 import { 
-  connectWallet, 
-  getActiveAddress, 
   getMarketplaceAppId, 
   listItem, 
   buyItem,
@@ -17,11 +15,12 @@ import {
   MarketplaceItem,
   isAppDeployed
 } from "@/lib/algorand";
+import { useWallet } from "@/contexts/WalletContext";
 import { RefreshCw } from "lucide-react";
 
 export default function MarketplacePage() {
   const { toast } = useToast();
-  const [address, setAddress] = useState<string | null>(getActiveAddress());
+  const { address, isConnected, connect, loading: walletLoading } = useWallet();
   const [busy, setBusy] = useState(false);
   const [asaId, setAsaId] = useState<number>(0);
   const [price, setPrice] = useState<number>(1000000);
@@ -51,15 +50,6 @@ export default function MarketplacePage() {
     }
   }, []);
 
-  const connect = useCallback(async () => {
-    try {
-      const accs = await connectWallet();
-      setAddress(accs?.[0] ?? null);
-      if (accs?.[0]) toast({ title: "Wallet connected", description: accs[0] });
-    } catch (e: any) {
-      toast({ title: "Failed to connect wallet", description: e?.message ?? String(e), variant: "destructive" });
-    }
-  }, [toast]);
 
   // Load marketplace items on component mount
   useEffect(() => {
@@ -104,11 +94,13 @@ export default function MarketplacePage() {
           <p className="text-muted-foreground">Fund innovative projects and initiatives from across the network.</p>
         </div>
         <div className="flex items-center gap-2">
-          {address ? (
-            <span className="text-sm text-muted-foreground max-w-[240px] truncate">{address}</span>
-          ) : (
-            <Button onClick={connect} disabled={busy}>Connect Wallet</Button>
-          )}
+           {address ? (
+             <span className="text-sm text-muted-foreground max-w-[240px] truncate">{address}</span>
+           ) : (
+             <Button onClick={connect} disabled={walletLoading || busy}>
+               {walletLoading ? "Connecting..." : "Connect Wallet"}
+             </Button>
+           )}
           <Button 
             variant="outline" 
             onClick={loadMarketplaceItems} 
@@ -138,8 +130,8 @@ export default function MarketplacePage() {
             </div>
           </div>
           <div className="mt-3 flex gap-2">
-            <Button onClick={list} disabled={!address || busy || !appDeployed}>List</Button>
-            <Button variant="outline" onClick={buy} disabled={!address || busy || !asaId || !appDeployed}>Buy</Button>
+             <Button onClick={list} disabled={!isConnected || busy || !appDeployed}>List</Button>
+             <Button variant="outline" onClick={buy} disabled={!isConnected || busy || !asaId || !appDeployed}>Buy</Button>
           </div>
         </CardContent>
       </Card>
@@ -192,7 +184,7 @@ export default function MarketplacePage() {
                   </div>
                   <Button 
                     className="w-full" 
-                    disabled={!address || busy || item.status !== 'listed'}
+                     disabled={!isConnected || busy || item.status !== 'listed'}
                     onClick={() => buy()}
                   >
                     {item.status === 'listed' ? 'Buy Now' : 'Sold'}

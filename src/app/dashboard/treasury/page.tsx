@@ -11,8 +11,6 @@ import { PlusCircle, ArrowUpRight, ArrowDownLeft, UserCheck, RefreshCw } from "l
 import { useCallback, useState, useEffect } from "react";
 import { useToast } from "@/hooks/use-toast";
 import { 
-  connectWallet, 
-  getActiveAddress, 
   getTreasuryAppId, 
   proposeWithdraw, 
   approveWithdraw,
@@ -20,6 +18,7 @@ import {
   TreasuryRequest,
   isAppDeployed
 } from "@/lib/algorand";
+import { useWallet } from "@/contexts/WalletContext";
 
 const statusStyles: { [key: string]: string } = {
   Approved: "text-green-800 bg-green-100 dark:bg-green-900/50 dark:text-green-300 border-green-200 dark:border-green-700",
@@ -31,7 +30,7 @@ const signatories = members.filter(m => m.badges.includes('treasury-signer'));
 
 export default function TreasuryPage() {
   const { toast } = useToast();
-  const [address, setAddress] = useState<string | null>(getActiveAddress());
+  const { address, isConnected, connect, loading: walletLoading } = useWallet();
   const [busy, setBusy] = useState(false);
   const [to, setTo] = useState("");
   const [amount, setAmount] = useState(1000);
@@ -77,15 +76,6 @@ export default function TreasuryPage() {
     }
   }, []);
 
-  const connect = useCallback(async () => {
-    try {
-      const accs = await connectWallet();
-      setAddress(accs?.[0] ?? null);
-      if (accs?.[0]) toast({ title: "Wallet connected", description: accs[0] });
-    } catch (e: any) {
-      toast({ title: "Failed to connect wallet", description: e?.message ?? String(e), variant: "destructive" });
-    }
-  }, [toast]);
 
   // Load treasury requests on component mount
   useEffect(() => {
@@ -134,7 +124,9 @@ export default function TreasuryPage() {
           {address ? (
             <span className="text-sm text-muted-foreground max-w-[240px] truncate">{address}</span>
           ) : (
-            <Button onClick={connect} disabled={busy}>Connect Wallet</Button>
+            <Button onClick={connect} disabled={walletLoading || busy}>
+              {walletLoading ? "Connecting..." : "Connect Wallet"}
+            </Button>
           )}
           <Button 
             variant="outline" 
@@ -148,7 +140,7 @@ export default function TreasuryPage() {
           <Button 
             className="bg-accent hover:bg-accent/90 text-accent-foreground" 
             onClick={propose} 
-            disabled={!address || busy || !to || !appDeployed}
+            disabled={!isConnected || busy || !to || !appDeployed}
           >
             <PlusCircle className="mr-2 h-4 w-4" /> New Transaction
           </Button>
@@ -171,7 +163,7 @@ export default function TreasuryPage() {
             </div>
           </div>
           <div className="mt-3">
-            <Button onClick={propose} disabled={!address || busy || !to}>Submit Proposal</Button>
+            <Button onClick={propose} disabled={!isConnected || busy || !to}>Submit Proposal</Button>
           </div>
         </CardContent>
       </Card>
@@ -188,7 +180,7 @@ export default function TreasuryPage() {
             </div>
           </div>
           <div className="mt-3">
-            <Button onClick={approve} disabled={!address || busy}>Approve</Button>
+            <Button onClick={approve} disabled={!isConnected || busy}>Approve</Button>
           </div>
         </CardContent>
       </Card>
