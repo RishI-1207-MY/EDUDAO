@@ -36,9 +36,9 @@ def main():
     
     # Validate mnemonic
     try:
-        from algosdk import mnemonic
+        from algosdk import mnemonic, account
         private_key = mnemonic.to_private_key(creator_mnemonic)
-        creator_address = mnemonic.to_public_key(creator_mnemonic)
+        creator_address = account.address_from_private_key(private_key)
         print(f"✅ Creator address: {creator_address}")
     except Exception as e:
         print(f"❌ Invalid mnemonic: {e}")

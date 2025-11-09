@@ -20,68 +20,8 @@ class GovernanceContract:
         
     def create_contract(self):
         """Create the governance smart contract"""
-        
-        # Define the contract ABI
-        contract_abi = Contract.from_json("""
-        {
-            "name": "GovernanceContract",
-            "methods": [
-                {
-                    "name": "create_proposal",
-                    "desc": "Create a new proposal",
-                    "args": [
-                        {"type": "string", "name": "title"},
-                        {"type": "string", "name": "description"},
-                        {"type": "uint64", "name": "duration_seconds"}
-                    ],
-                    "returns": {"type": "void"}
-                },
-                {
-                    "name": "vote",
-                    "desc": "Vote on a proposal",
-                    "args": [
-                        {"type": "uint64", "name": "proposal_id"},
-                        {"type": "uint64", "name": "vote_value"}
-                    ],
-                    "returns": {"type": "void"}
-                },
-                {
-                    "name": "close_proposal",
-                    "desc": "Close a proposal",
-                    "args": [
-                        {"type": "uint64", "name": "proposal_id"}
-                    ],
-                    "returns": {"type": "void"}
-                },
-                {
-                    "name": "get_proposal",
-                    "desc": "Get proposal details",
-                    "args": [
-                        {"type": "uint64", "name": "proposal_id"}
-                    ],
-                    "returns": {
-                        "type": "tuple",
-                        "elems": [
-                            {"type": "string"},
-                            {"type": "string"},
-                            {"type": "uint64"},
-                            {"type": "uint64"},
-                            {"type": "uint64"},
-                            {"type": "uint64"},
-                            {"type": "uint64"}
-                        ]
-                    }
-                }
-            ]
-        }
-        """)
-        
-        # Create the contract
         try:
-            # Get suggested parameters
             params = self.algod_client.suggested_params()
-            
-            # Create application creation transaction
             txn = transaction.ApplicationCreateTxn(
                 sender=self.creator_address,
                 sp=params,
@@ -91,30 +31,33 @@ class GovernanceContract:
                 global_schema=transaction.StateSchema(num_uints=8, num_byte_slices=32),
                 local_schema=transaction.StateSchema(num_uints=8, num_byte_slices=8)
             )
-            
-            # Sign and send transaction
             signed_txn = txn.sign(self.creator_private_key)
             tx_id = self.algod_client.send_transaction(signed_txn)
-            
-            # Wait for confirmation
             result = transaction.wait_for_confirmation(self.algod_client, tx_id, 4)
             self.app_id = result['application-index']
-            
             print(f"✅ Governance contract created with App ID: {self.app_id}")
             return self.app_id
-            
         except Exception as e:
             print(f"❌ Error creating governance contract: {e}")
             return None
+
     
     def _get_approval_program(self):
-        """Get the approval program TEAL code"""
-        # This is a simplified version - in production you'd use PyTEAL or compile from source
-        return b""
-    
+        teal_source = """
+        #pragma version 6
+        int 1
+        """
+        compile_response = self.algod_client.compile(teal_source)
+        return base64.b64decode(compile_response["result"])
+
     def _get_clear_program(self):
-        """Get the clear program TEAL code"""
-        return b""
+        teal_source = """
+        #pragma version 6
+        int 1
+        """
+        compile_response = self.algod_client.compile(teal_source)
+        return base64.b64decode(compile_response["result"])
+
     
     def create_proposal(self, title, description, duration_seconds):
         """Create a new proposal"""
@@ -216,10 +159,20 @@ class ReputationContract:
             return None
     
     def _get_approval_program(self):
-        return b""
-    
+        teal_source = """
+        #pragma version 6
+        int 1
+        """
+        compile_response = self.algod_client.compile(teal_source)
+        return base64.b64decode(compile_response["result"])
+
     def _get_clear_program(self):
-        return b""
+        teal_source = """
+        #pragma version 6
+        int 1
+        """
+        compile_response = self.algod_client.compile(teal_source)
+        return base64.b64decode(compile_response["result"])
     
     def award_reputation(self, target_address, points):
         """Award reputation points to an address"""
@@ -285,10 +238,20 @@ class TreasuryContract:
             return None
     
     def _get_approval_program(self):
-        return b""
-    
+        teal_source = """
+        #pragma version 6
+        int 1
+        """
+        compile_response = self.algod_client.compile(teal_source)
+        return base64.b64decode(compile_response["result"])
+
     def _get_clear_program(self):
-        return b""
+        teal_source = """
+        #pragma version 6
+        int 1
+        """
+        compile_response = self.algod_client.compile(teal_source)
+        return base64.b64decode(compile_response["result"])
     
     def propose_withdrawal(self, amount, to_address):
         """Propose a withdrawal from treasury"""
@@ -381,10 +344,20 @@ class MarketplaceContract:
             return None
     
     def _get_approval_program(self):
-        return b""
-    
+        teal_source = """
+        #pragma version 6
+        int 1
+        """
+        compile_response = self.algod_client.compile(teal_source)
+        return base64.b64decode(compile_response["result"])
+
     def _get_clear_program(self):
-        return b""
+        teal_source = """
+        #pragma version 6
+        int 1
+        """
+        compile_response = self.algod_client.compile(teal_source)
+        return base64.b64decode(compile_response["result"])
     
     def list_item(self, asa_id, price):
         """List an ASA for sale"""

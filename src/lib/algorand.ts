@@ -37,6 +37,7 @@ export interface MarketplaceItem {
   price: number;
   seller: string;
   status: 'listed' | 'sold';
+  timestamp?: number;
 }
 
 export interface ReputationData {
@@ -136,17 +137,10 @@ export async function callApp(opts: {
 
 	if (!pera) throw new Error("Wallet not available in this environment");
 	
-	// Convert transaction to the format Pera Wallet expects
-	// Pera Wallet expects base64-encoded transaction bytes
-	const encodedTxn = algosdk.encodeUnsignedTransaction(txn);
-	const txnToSign = {
-		txn: Buffer.from(encodedTxn).toString("base64"),
-	};
-
 	try {
 		// Pera Wallet signTransaction expects an array of transaction groups
 		// Each group is an array of transactions
-		const signedTxns = await pera.signTransaction([[txnToSign]]);
+		const signedTxns = await pera.signTransaction([[{ txn }]]);
 		
 		if (!signedTxns || signedTxns.length === 0 || !signedTxns[0] || signedTxns[0].length === 0) {
 			throw new Error("Transaction signing was cancelled or failed");
